@@ -93,14 +93,109 @@ const exprEl = document.getElementById('expr');
 const resultEl = document.getElementById('result');
 let expression = '';
 
+// Fix #4: Safe recursive-descent parser (replaces Function() eval)
+function safeEval(expr) {
+  let pos = 0;
+
+  function peek() {
+    while (pos < expr.length && expr[pos] === ' ') pos++;
+    return pos < expr.length ? expr[pos] : null;
+  }
+
+  function consume(ch) {
+    const c = peek();
+    if (ch !== undefined && c !== ch) throw new Error(`Expected '${ch}', got '${c}'`);
+    pos++;
+    return c;
+  }
+
+  function parseNumber() {
+    const start = pos;
+    if (pos < expr.length && (expr[pos] === '+' || expr[pos] === '-')) pos++;
+    let hasDigit = false;
+    while (pos < expr.length && expr[pos] >= '0' && expr[pos] <= '9') { pos++; hasDigit = true; }
+    if (pos < expr.length && expr[pos] === '.') {
+      pos++;
+      while (pos < expr.length && expr[pos] >= '0' && expr[pos] <= '9') { pos++; hasDigit = true; }
+    }
+    if (pos < expr.length && (expr[pos] === 'e' || expr[pos] === 'E')) {
+      pos++;
+      if (pos < expr.length && (expr[pos] === '+' || expr[pos] === '-')) pos++;
+      while (pos < expr.length && expr[pos] >= '0' && expr[pos] <= '9') pos++;
+    }
+    if (!hasDigit) throw new Error(`Invalid number at position ${start}`);
+    return parseFloat(expr.slice(start, pos));
+  }
+
+  function parseAtom() {
+    if (peek() === '(') { consume('('); const v = parseExpr(); consume(')'); return v; }
+    return parseNumber();
+  }
+
+  function parseUnary() {
+    const c = peek();
+    if (c === '-') { consume('-'); return -parseUnary(); }
+    if (c === '+') { consume('+'); return parseUnary(); }
+    return parseAtom();
+  }
+
+  function parseTerm() {
+    let val = parseUnary();
+    while (true) {
+      const c = peek();
+      if (c === '*') { consume('*'); val *= parseUnary(); }
+      else if (c === '/') {
+        consume('/');
+        const d = parseUnary();
+        if (d === 0) throw new Error('division by zero');
+        val /= d;
+      } else break;
+    }
+    return val;
+  }
+
+  function parseExpr() {
+    let val = parseTerm();
+    while (true) {
+      const c = peek();
+      if (c === '+') { consume('+'); val += parseTerm(); }
+      else if (c === '-') { consume('-'); val -= parseTerm(); }
+      else break;
+    }
+    return val;
+  }
+
+  const result = parseExpr();
+  if (peek() !== null) throw new Error(`Unexpected character: ${peek()}`);
+  return result;
+}
+
+// Fix #1: Separate display string from internal value
+function formatResult(num) {
+  if (Number.isInteger(num) && Math.abs(num) < 1e15) {
+    const s = num.toString();
+    if (s.length > 16) return { display: num.toExponential(8), internal: num.toString() };
+    return { display: s, internal: s };
+  }
+  const rounded = parseFloat(num.toPrecision(10));
+  const s = rounded.toString();
+  if (s.length > 16) {
+    return { display: rounded.toExponential(6), internal: rounded.toString() };
+  }
+  return { display: s, internal: s };
+}
+
+function toDisplay(expr) {
+  return expr.replace(/\//g, '÷').replace(/\*/g, '×').replace(/(?<![eE])-/g, '−');
+}
+
 function updateDisplay() {
   if (!expression) {
     resultEl.textContent = '0';
     exprEl.textContent = '';
     return;
   }
-  let display = expression
-    .replace(/\//g, '÷').replace(/\*/g, '×').replace(/-/g, '−');
+  let display = toDisplay(expression);
   if (display.length > 20) display = display.slice(-20);
   resultEl.textContent = display;
   exprEl.textContent = '';
@@ -108,29 +203,21 @@ function updateDisplay() {
 
 function evaluate() {
   if (!expression) return;
-  const displayExpr = expression
-    .replace(/\//g, '÷').replace(/\*/g, '×').replace(/-/g, '−');
-  if (!/^[\d+\-*\/.\s]+$/.test(expression)) {
+  const displayExpr = toDisplay(expression);
+  if (!/^[\d+\-*\/.\seE]+$/.test(expression)) {
     resultEl.textContent = 'Error';
     exprEl.textContent = displayExpr;
     expression = '';
     return;
   }
   try {
-    let result = Function('"use strict"; return (' + expression + ')')();
-    if (!isFinite(result)) throw new Error('div0');
-    if (typeof result === 'number') {
-      if (Number.isInteger(result) && Math.abs(result) < 1e15) {
-        result = result.toString();
-      } else {
-        result = parseFloat(result.toPrecision(10)).toString();
-      }
-    }
-    if (result.length > 16) result = parseFloat(result).toExponential(6);
+    const result = safeEval(expression);
+    if (!isFinite(result)) throw new Error('not finite');
+    const fmt = formatResult(result);
     exprEl.textContent = displayExpr + ' =';
-    resultEl.textContent = result;
-    expression = result.toString();
-  } catch {
+    resultEl.textContent = fmt.display;
+    expression = fmt.internal;
+  } catch (e) {
     resultEl.textContent = 'Error';
     exprEl.textContent = displayExpr + ' =';
     expression = '';
@@ -153,21 +240,37 @@ function handleInput(val) {
 
   if (ops.has(val)) {
     const opMap = {'÷':'/', '×':'*', '−':'-', '+':'+'};
+    const mapped = opMap[val];
     if (!expression) {
       if (val === '−') { expression = '-'; updateDisplay(); }
       return;
     }
-    if ('+-*/'.includes(expression.slice(-1))) {
+    const last = expression.slice(-1);
+    // Fix #3: Allow negative after * or / (e.g. 5*-2)
+    if (mapped === '-' && (last === '*' || last === '/')) {
+      expression += '-';
+      updateDisplay();
+      return;
+    }
+    // Replace trailing operator
+    if ('+-'.includes(last)) {
+      expression = expression.slice(0, -1);
+    } else if ('*/'.includes(last)) {
       expression = expression.slice(0, -1);
     }
-    expression += opMap[val];
+    expression += mapped;
     updateDisplay();
     return;
   }
 
+  // Fix #2: Auto-prepend 0 for bare dot
   if (val === '.') {
-    const parts = expression.split(/[+\-*/]/);
-    if (parts.length && parts[parts.length - 1].includes('.')) return;
+    const parts = expression.split(/(?<=[+\-*/])/);
+    const current = parts.length ? parts[parts.length - 1] : '';
+    if (current.includes('.')) return;
+    if (!current || '+-'.includes(current)) {
+      expression += '0';
+    }
   }
 
   expression += val;
