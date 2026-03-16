@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BAUHAUS CALC</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    display: flex; justify-content: center; align-items: center;
+    min-height: 100vh; background: #1a1a1a;
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  }
+  .calc {
+    width: 380px; background: #1a1a1a; padding: 6px;
+    user-select: none;
+  }
+  .display {
+    background: #FFFFFF; border: none; padding: 12px 16px;
+    margin-bottom: 0; min-height: 110px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .expr {
+    text-align: right; font-size: 14px; color: #888;
+    font-weight: bold; min-height: 20px;
+    font-family: 'Helvetica Neue', Helvetica, sans-serif;
+  }
+  .result {
+    text-align: right; font-size: 40px; font-weight: bold;
+    color: #1a1a1a; word-break: break-all;
+    font-family: 'Helvetica Neue', Helvetica, sans-serif;
+  }
+  .accent-line {
+    height: 5px; background: #D32F2F; margin-bottom: 6px;
+  }
+  .buttons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+  }
+  .btn {
+    height: 72px; border: none; outline: none;
+    font-family: 'Helvetica Neue', Helvetica, sans-serif;
+    font-size: 24px; font-weight: bold;
+    cursor: pointer; display: flex;
+    align-items: center; justify-content: center;
+    transition: filter 0.1s;
+  }
+  .btn:hover { filter: brightness(1.3); }
+  .btn:active { filter: brightness(0.9); transform: scale(0.97); }
+  .num   { background: #2d2d2d; color: #FFFFFF; }
+  .op    { background: #D32F2F; color: #FFFFFF; }
+  .func  { background: #1565C0; color: #FFFFFF; }
+  .eq    { background: #F9A825; color: #1a1a1a; }
+  .span2 { grid-column: span 2; }
+</style>
+</head>
+<body>
+<div class="calc">
+  <div class="display">
+    <div class="expr" id="expr"></div>
+    <div class="result" id="result">0</div>
+  </div>
+  <div class="accent-line"></div>
+  <div class="buttons">
+    <div class="btn func span2" data-val="C">C</div>
+    <div class="btn func" data-val="DEL">DEL</div>
+    <div class="btn op" data-val="÷">÷</div>
+
+    <div class="btn num" data-val="7">7</div>
+    <div class="btn num" data-val="8">8</div>
+    <div class="btn num" data-val="9">9</div>
+    <div class="btn op" data-val="×">×</div>
+
+    <div class="btn num" data-val="4">4</div>
+    <div class="btn num" data-val="5">5</div>
+    <div class="btn num" data-val="6">6</div>
+    <div class="btn op" data-val="−">−</div>
+
+    <div class="btn num" data-val="1">1</div>
+    <div class="btn num" data-val="2">2</div>
+    <div class="btn num" data-val="3">3</div>
+    <div class="btn op" data-val="+">+</div>
+
+    <div class="btn num span2" data-val="0">0</div>
+    <div class="btn num" data-val=".">.</div>
+    <div class="btn eq" data-val="=">=</div>
+  </div>
+</div>
+
+<script>
+const exprEl = document.getElementById('expr');
+const resultEl = document.getElementById('result');
+let expression = '';
+
+function updateDisplay() {
+  if (!expression) {
+    resultEl.textContent = '0';
+    exprEl.textContent = '';
+    return;
+  }
+  let display = expression
+    .replace(/\//g, '÷').replace(/\*/g, '×').replace(/-/g, '−');
+  if (display.length > 20) display = display.slice(-20);
+  resultEl.textContent = display;
+  exprEl.textContent = '';
+}
+
+function evaluate() {
+  if (!expression) return;
+  const displayExpr = expression
+    .replace(/\//g, '÷').replace(/\*/g, '×').replace(/-/g, '−');
+  if (!/^[\d+\-*\/.\s]+$/.test(expression)) {
+    resultEl.textContent = 'Error';
+    exprEl.textContent = displayExpr;
+    expression = '';
+    return;
+  }
+  try {
+    let result = Function('"use strict"; return (' + expression + ')')();
+    if (!isFinite(result)) throw new Error('div0');
+    if (typeof result === 'number') {
+      if (Number.isInteger(result) && Math.abs(result) < 1e15) {
+        result = result.toString();
+      } else {
+        result = parseFloat(result.toPrecision(10)).toString();
+      }
+    }
+    if (result.length > 16) result = parseFloat(result).toExponential(6);
+    exprEl.textContent = displayExpr + ' =';
+    resultEl.textContent = result;
+    expression = result.toString();
+  } catch {
+    resultEl.textContent = 'Error';
+    exprEl.textContent = displayExpr + ' =';
+    expression = '';
+  }
+}
+
+function handleInput(val) {
+  const ops = new Set(['÷', '×', '−', '+']);
+  if (val === 'C') {
+    expression = '';
+    updateDisplay();
+    return;
+  }
+  if (val === 'DEL') {
+    expression = expression.slice(0, -1);
+    updateDisplay();
+    return;
+  }
+  if (val === '=') { evaluate(); return; }
+
+  if (ops.has(val)) {
+    const opMap = {'÷':'/', '×':'*', '−':'-', '+':'+'};
+    if (!expression) {
+      if (val === '−') { expression = '-'; updateDisplay(); }
+      return;
+    }
+    if ('+-*/'.includes(expression.slice(-1))) {
+      expression = expression.slice(0, -1);
+    }
+    expression += opMap[val];
+    updateDisplay();
+    return;
+  }
+
+  if (val === '.') {
+    const parts = expression.split(/[+\-*/]/);
+    if (parts.length && parts[parts.length - 1].includes('.')) return;
+  }
+
+  expression += val;
+  updateDisplay();
+}
+
+// Mouse clicks
+document.querySelectorAll('.btn').forEach(btn => {
+  btn.addEventListener('click', () => handleInput(btn.dataset.val));
+});
+
+// Keyboard
+document.addEventListener('keydown', e => {
+  const key = e.key;
+  if (/^[0-9]$/.test(key)) handleInput(key);
+  else if (key === '+') handleInput('+');
+  else if (key === '-') handleInput('−');
+  else if (key === '*') handleInput('×');
+  else if (key === '/') { e.preventDefault(); handleInput('÷'); }
+  else if (key === '.') handleInput('.');
+  else if (key === 'Enter' || key === '=') handleInput('=');
+  else if (key === 'Escape') handleInput('C');
+  else if (key === 'Backspace') handleInput('DEL');
+});
+</script>
+</body>
+</html>
